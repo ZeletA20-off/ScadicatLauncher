@@ -17,6 +17,12 @@ public class Main extends JFrame {
     private RoundButton playBtn;
     private RoundButton updateBtn;
     private final Preferences prefs = Preferences.userNodeForPackage(Main.class);
+    private static File getGameDirectory() {
+        String localAppData = System.getenv("LOCALAPPDATA");
+        File base = (localAppData == null || localAppData.isBlank())
+                ? new File(System.getProperty("user.home"), "AppData\\Local") : new File(localAppData);
+        return new File(base, "Scadicat");
+    }
     private JTextField nickField;
 
     private JProgressBar progressBar;
@@ -298,7 +304,7 @@ public class Main extends JFrame {
         JPanel actions = new JPanel(new GridLayout(1, 2, 10, 0)); actions.setOpaque(false);
         RoundButton open = new RoundButton("ОТКРЫТЬ ПАПКУ", 12, card, accentColor);
         RoundButton remove = new RoundButton("УДАЛИТЬ NEOFORGE", 12, new Color(125, 35, 50), new Color(220, 70, 90));
-        open.addActionListener(ev -> { try { Desktop.getDesktop().open(new File("C:\\scadicat")); } catch (Exception ex) { JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Ошибка", JOptionPane.ERROR_MESSAGE); } });
+        open.addActionListener(ev -> { try { File gameFolder = getGameDirectory(); if (!gameFolder.exists() && !gameFolder.mkdirs()) throw new IOException("Не удалось создать папку: " + gameFolder); Desktop.getDesktop().open(gameFolder); } catch (Exception ex) { JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Ошибка", JOptionPane.ERROR_MESSAGE); } });
         remove.addActionListener(ev -> removeNeoForge());
         actions.add(open); actions.add(remove);
 
@@ -341,7 +347,7 @@ public class Main extends JFrame {
     private void removeNeoForge() {
         if (JOptionPane.showConfirmDialog(this, "Удалить папки версий NeoForge? Миры и папка mods останутся.", "Подтверждение", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
         try {
-            File versions = new File("C:\\scadicat\\versions");
+            File versions = new File(getGameDirectory(), "versions");
             if (versions.isDirectory()) for (File f : versions.listFiles()) if (f.isDirectory() && f.getName().toLowerCase().contains("neoforge")) deleteTree(f);
             JOptionPane.showMessageDialog(this, "Папки NeoForge удалены. Миры и моды не затронуты.");
         } catch (Exception ex) { JOptionPane.showMessageDialog(this, "Ошибка удаления: " + ex.getMessage()); }
