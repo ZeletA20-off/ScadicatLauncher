@@ -1,5 +1,10 @@
 package com.scadicat.launcher;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
@@ -27,6 +32,106 @@ public class Downloader {
     private static final int BUFFER_SIZE = 256 * 1024;
     private static final int THREADS = 16;
     private static final long MIN_CHUNK_SIZE = 2 * 1024 * 1024;
+
+    public static final class ReleaseAssetInfo {
+        public final String tagName;
+        public final String downloadUrl;
+        public final String digest;
+        public final long size;
+
+        private ReleaseAssetInfo(String tagName, String downloadUrl, String digest, long size) {
+            this.tagName = tagName;
+            this.downloadUrl = downloadUrl;
+            this.digest = digest;
+            this.size = size;
+        }
+    }
+
+    /**
+     * Resolves an asset from GitHub's current latest (non-draft, non-prerelease) release.
+     * The release is looked up dynamically, so the launcher never needs a hardcoded tag.
+     */
+    public static ReleaseAssetInfo findLatestReleaseAsset(String owner, String repo, String assetName)
+            throws IOException {
+        if (owner == null || !owner.matches("[A-Za-z0-9_.-]+")
+                || repo == null || !repo.matches("[A-Za-z0-9_.-]+")) {
+            throw new IOException("Некорректное имя GitHub-репозитория.");
+        }
+
+        String apiUrl = "https://api.github.com/repos/" + owner + "/" + repo + "/releases/latest";
+        HttpURLConnection conn = (HttpURLConnection) new URL(apiUrl).openConnection();
+        conn.setRequestProperty("User-Agent", USER_AGENT);
+        conn.setRequestProperty("Accept", "application/vnd.github+json");
+        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(30000);
+
+        JsonObject release;
+        try {
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                String detail = "";
+                try (InputStream error = conn.getErrorStream()) {
+                    if (error != null) detail = new String(error.readAllBytes(), StandardCharsets.UTF_8);
+                } catch (Exception ignored) {}
+                throw new IOException("Не удалось получить последний Release GitHub (HTTP "
+                        + code + "). " + detail);
+            }
+            try (InputStream input = conn.getInputStream()) {
+                release = JsonParser.parseString(new String(input.readAllBytes(), StandardCharsets.UTF_8))
+                        .getAsJsonObject();
+            }
+        } catch (IllegalStateException ex) {
+            throw new IOException("GitHub вернул некорректные данные о последнем Release.", ex);
+        } finally {
+            conn.disconnect();
+        }
+
+        String tagName = release.has("tag_name") ? release.get("tag_name").getAsString() : "";
+        if (release.has("draft") && release.get("draft").getAsBoolean()) {
+            throw new IOException("Последний Release модпака ещё не опубликован.");
+        }
+        if (release.has("prerelease") && release.get("prerelease").getAsBoolean()) {
+            throw new IOException("Последний Release модпака помечен как предварительный.");
+        }
+
+        JsonArray assets = release.has("assets") && release.get("assets").isJsonArray()
+                ? release.getAsJsonArray("assets") : new JsonArray();
+
+        for (JsonElement element : assets) {
+            if (!element.isJsonObject()) continue;
+            JsonObject asset = element.getAsJsonObject();
+            String name = asset.has("name") ? asset.get("name").getAsString() : "";
+            if (!assetName.equalsIgnoreCase(name)) continue;
+
+            String downloadUrl = asset.has("browser_download_url")
+                    ? asset.get("browser_download_url").getAsString() : "";
+            if (downloadUrl.isBlank() || !downloadUrl.startsWith("https://")) {
+                throw new IOException("В последнем Release найден " + assetName
+                        + ", но у него отсутствует корректная ссылка для скачивания.");
+            }
+
+            String digest = asset.has("digest") && !asset.get("digest").isJsonNull()
+                    ? asset.get("digest").getAsString() : "";
+            long size = asset.has("size") ? asset.get("size").getAsLong() : -1L;
+            System.out.println("Найден последний Release модпака: " + tagName
+                    + ", файл " + assetName + ", размер " + size + " байт.");
+            return new ReleaseAssetInfo(tagName, downloadUrl, digest, size);
+        }
+
+        throw new IOException("В последнем Release " + tagName + " не найден файл "
+                + assetName + ". Проверь GitHub Actions и публикацию архива.");
+    }
+
+    /** Downloads the asset resolved from the current latest GitHub Release. */
+    public static void downloadLatestReleaseAsset(ReleaseAssetInfo asset, Path target,
+                                                   java.util.function.Consumer<Integer> progressCallback)
+            throws IOException {
+        if (asset == null || asset.downloadUrl == null || asset.downloadUrl.isBlank()) {
+            throw new IOException("Не задан файл последнего Release для скачивания.");
+        }
+        downloadForceFast(asset.downloadUrl, target, progressCallback);
+    }
 
     public static void download(String url, Path target) throws IOException {
         if (Files.exists(target) && Files.size(target) > 0) return;
@@ -89,6 +194,7 @@ public class Downloader {
             tasks.add(() -> {
                 HttpURLConnection chunkConn = (HttpURLConnection) new URL(url).openConnection();
                 chunkConn.setRequestProperty("User-Agent", USER_AGENT);
+                chunkConn.setInstanceFollowRedirects(true);
                 chunkConn.setConnectTimeout(15000);
                 chunkConn.setReadTimeout(60000);
                 chunkConn.setRequestProperty("Range", "bytes=" + start + "-" + end);
