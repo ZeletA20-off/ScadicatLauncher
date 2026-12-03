@@ -53,7 +53,6 @@ jobs:
             --win-menu `
             --win-shortcut `
             --win-dir-chooser `
-            --win-per-machine-install `
             --install-dir "C:\\ScadicatLauncher"
 
           $installer = Get-ChildItem "dist" -Filter "Scadicat-*.exe" | Select-Object -First 1
