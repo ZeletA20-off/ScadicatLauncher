@@ -15,7 +15,7 @@ import java.security.NoSuchAlgorithmException;
 import java.net.URI;
 
 public class Starter {
-    private static final String GAME_DIR = "C:\\scadicat";
+    private static final String GAME_DIR = Paths.get(System.getenv().getOrDefault("LOCALAPPDATA", System.getProperty("user.home") + "\\AppData\\Local"), "Scadicat").toString();
     private static final Preferences PREFS = Preferences.userNodeForPackage(Starter.class);
     private static String javaExecutable() { String custom=PREFS.get("javaPath", "").trim(); if(!custom.isEmpty() && Files.isRegularFile(Paths.get(custom))) return custom; return Paths.get(System.getProperty("java.home"), "bin", "java.exe").toString(); }
     // A small JSON file in the GitHub repository lists individual mod JAR downloads.
