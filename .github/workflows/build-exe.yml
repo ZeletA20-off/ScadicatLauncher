@@ -72,10 +72,9 @@ jobs:
       - name: Publish EXE to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: launcher-latest
-          name: Scadicat — latest Windows installer
+          tag_name: launcher-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Scadicat — build #${{ github.run_number }}
           body: Automatically built Windows installer from the master branch.
-          prerelease: true
-          make_latest: false
-          overwrite_files: true
+          prerelease: false
+          make_latest: true
           files: dist/Scadicat-Setup.exe
