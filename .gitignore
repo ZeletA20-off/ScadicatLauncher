@@ -37,3 +37,7 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+# Local mod-pack generation outputs and personal exclusions
+release-assets/
+exclude-mods.txt

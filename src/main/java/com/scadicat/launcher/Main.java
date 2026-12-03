@@ -298,7 +298,7 @@ public class Main extends JFrame {
         JPanel actions = new JPanel(new GridLayout(1, 2, 10, 0)); actions.setOpaque(false);
         RoundButton open = new RoundButton("ОТКРЫТЬ ПАПКУ", 12, card, accentColor);
         RoundButton remove = new RoundButton("УДАЛИТЬ NEOFORGE", 12, new Color(125, 35, 50), new Color(220, 70, 90));
-        open.addActionListener(ev -> { try { Desktop.getDesktop().open(new File("C:\scadicat")); } catch (Exception ex) { JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Ошибка", JOptionPane.ERROR_MESSAGE); } });
+        open.addActionListener(ev -> { try { Desktop.getDesktop().open(new File("C:\\scadicat")); } catch (Exception ex) { JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Ошибка", JOptionPane.ERROR_MESSAGE); } });
         remove.addActionListener(ev -> removeNeoForge());
         actions.add(open); actions.add(remove);
 

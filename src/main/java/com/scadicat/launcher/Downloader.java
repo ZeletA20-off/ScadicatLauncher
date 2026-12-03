@@ -45,7 +45,7 @@ public class Downloader {
     }
 
     public static void downloadForceFast(String url, Path target, java.util.function.Consumer<Integer> progressCallback) throws IOException {
-        Files.createDirectories(target.getParent());
+        if (target.getParent() != null) Files.createDirectories(target.getParent());
 
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestProperty("User-Agent", USER_AGENT);
@@ -54,16 +54,24 @@ public class Downloader {
         conn.setInstanceFollowRedirects(true);
 
         int code = conn.getResponseCode();
-        if (code == 404) throw new IOException("HTTP 404 (Файл не найден)");
-        if (code != 200) throw new IOException("HTTP " + code);
+        if (code == 404) {
+            conn.disconnect();
+            throw new IOException("HTTP 404 (Файл не найден)");
+        }
+        if (code != 200) {
+            conn.disconnect();
+            throw new IOException("HTTP " + code);
+        }
 
         long fileSize = conn.getContentLengthLong();
         String acceptRanges = conn.getHeaderField("Accept-Ranges");
 
-        if (fileSize < MIN_CHUNK_SIZE || acceptRanges == null || !acceptRanges.contains("bytes")) {
+        if (fileSize < MIN_CHUNK_SIZE || acceptRanges == null || !acceptRanges.toLowerCase().contains("bytes")) {
             downloadSingleThread(conn, target, progressCallback);
             return;
         }
+        // The metadata request is no longer needed; each worker opens its own byte range.
+        conn.disconnect();
 
         try (RandomAccessFile raf = new RandomAccessFile(target.toFile(), "rw")) {
             raf.setLength(fileSize);
@@ -81,11 +89,17 @@ public class Downloader {
             tasks.add(() -> {
                 HttpURLConnection chunkConn = (HttpURLConnection) new URL(url).openConnection();
                 chunkConn.setRequestProperty("User-Agent", USER_AGENT);
+                chunkConn.setConnectTimeout(15000);
+                chunkConn.setReadTimeout(60000);
                 chunkConn.setRequestProperty("Range", "bytes=" + start + "-" + end);
 
                 int chunkCode = chunkConn.getResponseCode();
-                if (chunkCode != 206 && chunkCode != 200) {
-                    throw new IOException("Ошибка чанка: HTTP " + chunkCode);
+                String contentRange = chunkConn.getHeaderField("Content-Range");
+                String expectedRange = "bytes " + start + "-" + end + "/";
+                if (chunkCode != 206 || contentRange == null || !contentRange.startsWith(expectedRange)) {
+                    chunkConn.disconnect();
+                    throw new IOException("Сервер не подтвердил диапазон " + start + "-" + end
+                            + " (HTTP " + chunkCode + ", Content-Range: " + contentRange + ")");
                 }
 
                 try (InputStream in = new BufferedInputStream(chunkConn.getInputStream(), BUFFER_SIZE);
@@ -104,6 +118,11 @@ public class Downloader {
                             progressCallback.accept(percent);
                         }
                     }
+                    if (written != toWrite) {
+                        throw new IOException("Чанк загружен не полностью: " + written + " из " + toWrite + " байт");
+                    }
+                } finally {
+                    chunkConn.disconnect();
                 }
                 return null;
             });
@@ -135,6 +154,11 @@ public class Downloader {
                     progressCallback.accept(percent);
                 }
             }
+            if (fileSize >= 0 && total != fileSize) {
+                throw new IOException("Файл загружен не полностью: " + total + " из " + fileSize + " байт");
+            }
+        } finally {
+            conn.disconnect();
         }
     }
 }
