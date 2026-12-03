@@ -18,11 +18,9 @@ public class Starter {
     private static final String GAME_DIR = "C:\\scadicat";
     private static final Preferences PREFS = Preferences.userNodeForPackage(Starter.class);
     private static String javaExecutable() { String custom=PREFS.get("javaPath", "").trim(); if(!custom.isEmpty() && Files.isRegularFile(Paths.get(custom))) return custom; return Paths.get(System.getProperty("java.home"), "bin", "java.exe").toString(); }
-    // A small JSON file in the GitHub repository lists individual mod JAR downloads.
-    // Kept only as a temporary fallback until the per-mod manifest is published.
-    private static final String MODPACK_URL = "https://github.com/ZeletA20-off/NeoScadiForge/releases/download/v1.1/NeoScadi.zip";
-    private static final String MODPACK_MANIFEST_URL =
-            "https://raw.githubusercontent.com/ZeletA20-off/NeoScadiForge/main/modpack/manifest.json";
+    private static final String MODPACK_REPO_OWNER = "ZeletA20-off";
+    private static final String MODPACK_REPO_NAME = "NeoScadiForge";
+    private static final String MODPACK_ASSET_NAME = "NeoScadi.zip";
     private static final String MANAGED_STATE_FILE = ".scadicat-managed-files.json";
     private static final String NEOFORGE_MAVEN_URL = "https://maven.neoforged.net/releases/net/neoforged/neoforge/%s/neoforge-%s-installer.jar";
     private static final String RESOURCES_URL = "https://resources.download.minecraft.net/";
@@ -235,183 +233,183 @@ public class Starter {
     }
 
     /**
-     * Synchronizes mod JARs from manifest.json. Only files whose SHA-256 changed
-     * are downloaded. The local state file tracks only files installed by Scadicat,
-     * so unrelated user mods are never removed.
+     * Downloads and installs the ZIP asset from the current latest GitHub Release.
+     * The release tag is checked on every run, but the large ZIP is downloaded only
+     * when a new release is available or the user requests a forced update.
      */
     private static void downloadAndSyncModpack(boolean forceUpdate, Consumer<Integer> progressCallback) throws Exception {
         Path modsDir = Paths.get(GAME_DIR, "mods").toAbsolutePath().normalize();
         Files.createDirectories(modsDir);
 
-        Path manifestTemp = Files.createTempFile("scadicat-mod-manifest-", ".json");
-        JsonObject manifest;
-        try {
-            System.out.println("Проверка списка модов Scadicat...");
-            Downloader.downloadForceFast(MODPACK_MANIFEST_URL, manifestTemp, null);
-        } catch (IOException manifestError) {
-            Files.deleteIfExists(manifestTemp);
-            String message = manifestError.getMessage();
-            if (message != null && message.contains("HTTP 404")) {
-                System.out.println("manifest.json ещё не опубликован. Временно используем старый ZIP-способ.");
-                downloadAndExtractModpackLegacy(forceUpdate, progressCallback);
-                return;
-            }
-            throw manifestError;
-        }
-        try {
-            manifest = JsonParser.parseString(Files.readString(manifestTemp)).getAsJsonObject();
-        } finally {
-            Files.deleteIfExists(manifestTemp);
-        }
-
-        if (!manifest.has("files") || !manifest.get("files").isJsonArray()) {
-            throw new IOException("В manifest.json отсутствует массив files.");
-        }
-
-        List<ModDownload> downloads = new ArrayList<>();
-        Set<String> currentFiles = new HashSet<>();
-        for (JsonElement element : manifest.getAsJsonArray("files")) {
-            if (!element.isJsonObject()) {
-                throw new IOException("Некорректная запись в manifest.json: ожидался объект файла.");
-            }
-            JsonObject item = element.getAsJsonObject();
-            String relativePath = requiredString(item, "path");
-            String url = requiredString(item, "url");
-            String sha256 = requiredString(item, "sha256").toLowerCase(Locale.ROOT);
-            if (!sha256.matches("[0-9a-f]{64}")) {
-                throw new IOException("Некорректный SHA-256 для файла: " + relativePath);
-            }
-            validateDownloadUrl(url);
-            Path target = resolveModPath(modsDir, relativePath);
-            String storedPath = modsDir.relativize(target).toString().replace('\\', '/');
-            String key = storedPath.toLowerCase(Locale.ROOT);
-            if (!currentFiles.add(key)) {
-                throw new IOException("Повторяющийся путь в manifest.json: " + relativePath);
-            }
-            long expectedSize = item.has("size") ? item.get("size").getAsLong() : -1L;
-            downloads.add(new ModDownload(storedPath, url, sha256, expectedSize, target));
-        }
-
-        if (downloads.isEmpty()) {
-            throw new IOException("В manifest.json нет модов. Добавь файлы в массив files.");
-        }
-
         Path stateFile = modsDir.resolve(MANAGED_STATE_FILE);
         Set<String> previouslyManaged = readManagedFiles(stateFile);
-        progressCallback.accept(80);
 
-        int total = downloads.size();
-        for (int i = 0; i < total; i++) {
-            ModDownload mod = downloads.get(i);
-            Files.createDirectories(mod.target.getParent());
+        System.out.println("Проверка последнего Release модпака Scadicat...");
+        Downloader.ReleaseAssetInfo latest = Downloader.findLatestReleaseAsset(
+                MODPACK_REPO_OWNER, MODPACK_REPO_NAME, MODPACK_ASSET_NAME);
 
-            boolean alreadyCurrent = Files.isRegularFile(mod.target)
-                    && mod.sha256.equalsIgnoreCase(sha256(mod.target));
-            if (alreadyCurrent) {
-                System.out.println("Без изменений: " + mod.path);
-                progressCallback.accept(80 + (int) (((i + 1) / (double) total) * 20));
-                continue;
-            }
-
-            System.out.println("Скачивание изменённого мода: " + mod.path);
-            Path temporaryFile = Files.createTempFile(mod.target.getParent(), "scadicat-", ".part");
-            final int fileIndex = i;
-            try {
-                Downloader.downloadForceFast(mod.url, temporaryFile, p -> {
-                    double part = fileIndex + (p / 100.0);
-                    progressCallback.accept(80 + (int) ((part / total) * 20));
-                });
-
-                long actualSize = Files.size(temporaryFile);
-                if (mod.expectedSize >= 0 && actualSize != mod.expectedSize) {
-                    throw new IOException("Размер файла не совпадает с manifest.json: " + mod.path);
-                }
-                String actualHash = sha256(temporaryFile);
-                if (!mod.sha256.equalsIgnoreCase(actualHash)) {
-                    throw new IOException("SHA-256 не совпадает для " + mod.path
-                            + ". Файл не заменён, проверь ссылку и manifest.json.");
-                }
-
-                try {
-                    Files.move(temporaryFile, mod.target,
-                            StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                } catch (AtomicMoveNotSupportedException ignored) {
-                    Files.move(temporaryFile, mod.target, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } finally {
-                Files.deleteIfExists(temporaryFile);
-            }
+        if (!forceUpdate && isModpackReleaseInstalled(latest, stateFile, modsDir, previouslyManaged)) {
+            System.out.println("Модпак уже обновлён до последнего Release: " + latest.tagName);
+            progressCallback.accept(100);
+            return;
         }
 
-        // Remove old managed files that disappeared from the new manifest.
-        for (String oldPath : previouslyManaged) {
-            String key = oldPath.toLowerCase(Locale.ROOT);
-            if (!currentFiles.contains(key)) {
-                Path oldFile = resolveModPath(modsDir, oldPath);
-                Files.deleteIfExists(oldFile);
-                System.out.println("Удалён устаревший файл Scadicat: " + oldPath);
-            }
-        }
-
-        // Optional explicit cleanup list for known files from older ZIP-based packs.
-        // It is intentionally opt-in so that personal mods are not deleted by mistake.
-        if (manifest.has("remove") && manifest.get("remove").isJsonArray()) {
-            for (JsonElement item : manifest.getAsJsonArray("remove")) {
-                if (!item.isJsonPrimitive()) continue;
-                String oldPath = item.getAsString();
-                Path oldFile = resolveModPath(modsDir, oldPath);
-                String key = modsDir.relativize(oldFile).toString().replace('\\', '/').toLowerCase(Locale.ROOT);
-                if (!currentFiles.contains(key)) {
-                    Files.deleteIfExists(oldFile);
-                    System.out.println("Удалён файл из списка remove: " + oldPath);
-                }
-            }
-        }
-
-        JsonObject state = new JsonObject();
-        JsonArray managed = new JsonArray();
-        for (ModDownload mod : downloads) managed.add(mod.path);
-        state.addProperty("manifestUrl", MODPACK_MANIFEST_URL);
-        state.add("files", managed);
-        Files.writeString(stateFile, new GsonBuilder().setPrettyPrinting().create().toJson(state));
-        progressCallback.accept(100);
-        System.out.println("Синхронизация модов завершена. Всего в списке: " + downloads.size());
-    }
-
-    private static String requiredString(JsonObject object, String key) throws IOException {
-        if (!object.has(key) || !object.get(key).isJsonPrimitive()) {
-            throw new IOException("В manifest.json отсутствует поле " + key + ".");
-        }
-        String value = object.get(key).getAsString().trim();
-        if (value.isEmpty()) throw new IOException("Пустое поле " + key + " в manifest.json.");
-        return value;
-    }
-
-    private static void validateDownloadUrl(String value) throws IOException {
+        Path tempZip = Files.createTempFile("scadicat-modpack-", ".zip");
+        Path stagingDir = Files.createTempDirectory("scadicat-mods-stage-");
         try {
-            String scheme = URI.create(value).getScheme();
-            if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
-                throw new IOException("Разрешены только HTTP/HTTPS ссылки в manifest.json: " + value);
+            System.out.println("Скачивание последнего модпака: " + latest.tagName);
+            progressCallback.accept(80);
+            Downloader.downloadLatestReleaseAsset(latest, tempZip, percent ->
+                    progressCallback.accept(80 + (int) (percent * 0.14)));
+
+            long actualZipSize = Files.size(tempZip);
+            if (latest.size >= 0 && actualZipSize != latest.size) {
+                throw new IOException("ZIP загружен не полностью: " + actualZipSize
+                        + " из " + latest.size + " байт.");
             }
-        } catch (IllegalArgumentException ex) {
-            throw new IOException("Некорректная ссылка в manifest.json: " + value, ex);
+
+            if (latest.digest != null && latest.digest.startsWith("sha256:")) {
+                String expectedHash = latest.digest.substring("sha256:".length()).trim();
+                String actualHash = sha256(tempZip);
+                if (!expectedHash.equalsIgnoreCase(actualHash)) {
+                    throw new IOException("SHA-256 архива NeoScadi.zip не совпадает. "
+                            + "Архив не будет распакован.");
+                }
+            }
+
+            System.out.println("Распаковка модов во временную папку...");
+            Set<String> extractedPaths = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(tempZip))) {
+                ZipEntry entry;
+                while ((entry = zip.getNextEntry()) != null) {
+                    if (entry.isDirectory()) {
+                        zip.closeEntry();
+                        continue;
+                    }
+
+                    String entryName = entry.getName().replace('\\', '/');
+                    if (entryName.regionMatches(true, 0, "mods/", 0, 5)) {
+                        entryName = entryName.substring(5);
+                    }
+                    if (entryName.isBlank() || !entryName.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                        zip.closeEntry();
+                        continue;
+                    }
+
+                    Path stagedFile = resolveModPath(stagingDir, entryName);
+                    String relativePath = stagingDir.relativize(stagedFile).toString().replace('\\', '/');
+                    if (!extractedPaths.add(relativePath)) {
+                        throw new IOException("В ZIP найден повторяющийся мод: " + relativePath);
+                    }
+
+                    Files.createDirectories(stagedFile.getParent());
+                    Files.copy(zip, stagedFile, StandardCopyOption.REPLACE_EXISTING);
+                    zip.closeEntry();
+                }
+            }
+
+            if (extractedPaths.isEmpty()) {
+                throw new IOException("В NeoScadi.zip не найдено ни одного JAR-файла в папке mods/.");
+            }
+
+            List<Path> stagedFiles = new ArrayList<>();
+            try (Stream<Path> paths = Files.walk(stagingDir)) {
+                paths.filter(Files::isRegularFile)
+                        .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar"))
+                        .forEach(stagedFiles::add);
+            }
+            stagedFiles.sort(Comparator.comparing(path ->
+                    stagingDir.relativize(path).toString().toLowerCase(Locale.ROOT)));
+
+            Set<String> currentManaged = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            for (int i = 0; i < stagedFiles.size(); i++) {
+                Path stagedFile = stagedFiles.get(i);
+                String relativePath = stagingDir.relativize(stagedFile).toString().replace('\\', '/');
+                Path destination = resolveModPath(modsDir, relativePath);
+                Files.createDirectories(destination.getParent());
+
+                boolean unchanged = Files.isRegularFile(destination)
+                        && sha256(destination).equalsIgnoreCase(sha256(stagedFile));
+                if (unchanged) {
+                    Files.deleteIfExists(stagedFile);
+                } else {
+                    try {
+                        Files.move(stagedFile, destination,
+                                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (AtomicMoveNotSupportedException ignored) {
+                        Files.move(stagedFile, destination, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    System.out.println("Установлен/обновлён мод: " + relativePath);
+                }
+
+                currentManaged.add(relativePath);
+                progressCallback.accept(94 + (int) (((i + 1) / (double) stagedFiles.size()) * 5));
+            }
+
+            // Remove only files that Scadicat managed in the previous release.
+            // Personal JAR files in the mods folder are left untouched.
+            for (String oldPath : previouslyManaged) {
+                if (currentManaged.contains(oldPath)) continue;
+                try {
+                    Path oldFile = resolveModPath(modsDir, oldPath);
+                    Files.deleteIfExists(oldFile);
+                    System.out.println("Удалён устаревший мод Scadicat: " + oldPath);
+                } catch (IOException ex) {
+                    System.err.println("Не удалось удалить старый мод " + oldPath + ": " + ex.getMessage());
+                }
+            }
+
+            JsonObject state = new JsonObject();
+            state.addProperty("releaseTag", latest.tagName);
+            state.addProperty("assetName", MODPACK_ASSET_NAME);
+            state.addProperty("assetDigest", latest.digest == null ? "" : latest.digest);
+            JsonArray managed = new JsonArray();
+            for (String relativePath : currentManaged) managed.add(relativePath);
+            state.add("files", managed);
+            Files.writeString(stateFile, new GsonBuilder().setPrettyPrinting().create().toJson(state));
+
+            progressCallback.accept(100);
+            System.out.println("Модпак обновлён. Release: " + latest.tagName
+                    + "; установлено модов: " + currentManaged.size());
+        } finally {
+            Files.deleteIfExists(tempZip);
+            deleteDirectoryQuietly(stagingDir);
+        }
+    }
+
+    private static boolean isModpackReleaseInstalled(Downloader.ReleaseAssetInfo latest, Path stateFile,
+                                                       Path modsDir, Set<String> managedFiles) {
+        if (!Files.isRegularFile(stateFile) || managedFiles.isEmpty()) return false;
+        try {
+            JsonObject state = JsonParser.parseString(Files.readString(stateFile)).getAsJsonObject();
+            if (!state.has("releaseTag")
+                    || !latest.tagName.equals(state.get("releaseTag").getAsString())) {
+                return false;
+            }
+            for (String relativePath : managedFiles) {
+                if (!Files.isRegularFile(resolveModPath(modsDir, relativePath))) return false;
+            }
+            return true;
+        } catch (Exception ex) {
+            System.err.println("Не удалось проверить сохранённую версию модпака: " + ex.getMessage());
+            return false;
         }
     }
 
     private static Path resolveModPath(Path modsDir, String relativePath) throws IOException {
         if (relativePath == null || relativePath.trim().isEmpty()) {
-            throw new IOException("Пустой путь к моду в manifest.json.");
+            throw new IOException("Пустой путь к моду в ZIP модпака.");
         }
         String portable = relativePath.trim().replace('\\', '/');
         if (portable.startsWith("/") || portable.contains(":")) {
-            throw new IOException("Недопустимый путь мода: " + relativePath);
+            throw new IOException("Недопустимый путь мода в ZIP: " + relativePath);
         }
         Path relative = Paths.get(portable).normalize();
         if (relative.isAbsolute() || relative.startsWith("..") || relative.toString().equals(".")) {
             throw new IOException("Путь мода выходит за пределы папки mods: " + relativePath);
         }
         if (!relative.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
-            throw new IOException("В manifest.json разрешены только JAR-файлы модов: " + relativePath);
+            throw new IOException("В ZIP разрешены только JAR-файлы модов: " + relativePath);
         }
         Path root = modsDir.toAbsolutePath().normalize();
         Path resolved = root.resolve(relative).normalize();
@@ -447,94 +445,24 @@ public class Starter {
                 while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
             }
             StringBuilder result = new StringBuilder(64);
-            for (byte value : digest.digest()) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+            for (byte value : digest.digest()) {
+                result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+            }
             return result.toString();
         } catch (NoSuchAlgorithmException ex) {
             throw new IOException("SHA-256 недоступен в Java.", ex);
         }
     }
 
-    private static final class ModDownload {
-        final String path;
-        final String url;
-        final String sha256;
-        final long expectedSize;
-        final Path target;
-
-        ModDownload(String path, String url, String sha256, long expectedSize, Path target) {
-            this.path = path;
-            this.url = url;
-            this.sha256 = sha256;
-            this.expectedSize = expectedSize;
-            this.target = target;
-        }
-    }
-
-    private static void downloadAndExtractModpackLegacy(boolean forceUpdate, Consumer<Integer> progressCallback) throws Exception {
-        Path modsDir = Paths.get(GAME_DIR, "mods");
-
-        if (!forceUpdate && Files.exists(modsDir)) {
-            try (Stream<Path> files = Files.walk(modsDir)) {
-                if (files.anyMatch(p -> p.toString().endsWith(".jar"))) {
-                    System.out.println("Моды уже установлены. Пропускаем скачивание.");
-                    progressCallback.accept(100);
-                    return;
-                }
-            } catch (IOException ignored) {}
-        }
-
-        if (forceUpdate && Files.exists(modsDir)) {
-            System.out.println("Очистка старых модов...");
-            try (Stream<Path> files = Files.walk(modsDir)) {
-                files.filter(Files::isRegularFile)
-                        .filter(p -> p.toString().endsWith(".jar"))
-                        .forEach(p -> {
-                            try { Files.delete(p); } catch (IOException e) { /* ignore */ }
-                        });
-            }
-        }
-
-        System.out.println("Скачивание модпака...");
-        Path tempZip = Files.createTempFile("modpack-", ".zip");
-
-        progressCallback.accept(80);
-        Downloader.downloadForceFast(MODPACK_URL, tempZip, p -> {
-            int overallPercent = 80 + (int)(p * 0.15);
-            progressCallback.accept(overallPercent);
-        });
-
-        byte[] header = new byte[4];
-        try (InputStream is = Files.newInputStream(tempZip)) {
-            if (is.read(header) != 4 || header[0] != 0x50 || header[1] != 0x4B) {
-                throw new IOException("Скачанный файл не является ZIP-архивом.");
-            }
-        }
-
-        System.out.println("Распаковка модов...");
-        progressCallback.accept(95);
-
-        Files.createDirectories(modsDir);
-
-        try (ZipInputStream zis = new ZipInputStream(new FileInputStream(tempZip.toFile()))) {
-            ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
-                String entryName = entry.getName();
-                if (entryName.startsWith("mods/") || entryName.startsWith("mods\\")) entryName = entryName.substring(5);
-                if (entryName.isEmpty()) continue;
-
-                Path newPath = modsDir.resolve(entryName).normalize();
-                if (!newPath.startsWith(modsDir)) throw new IOException("Плохой zip-файл: " + entryName);
-
-                if (entry.isDirectory()) {
-                    Files.createDirectories(newPath);
-                } else {
-                    Files.createDirectories(newPath.getParent());
-                    Files.copy(zis, newPath, StandardCopyOption.REPLACE_EXISTING);
-                }
-            }
-        }
-        Files.deleteIfExists(tempZip);
-        progressCallback.accept(100);
+    private static void deleteDirectoryQuietly(Path directory) {
+        if (directory == null || !Files.exists(directory)) return;
+        try (Stream<Path> paths = Files.walk(directory)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {}
+            });
+        } catch (IOException ignored) {}
     }
 
     private static void launchGame(String versionUI, String nickname) throws Exception {
