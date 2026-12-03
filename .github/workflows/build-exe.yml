@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -68,3 +68,14 @@ jobs:
           path: dist/Scadicat-Setup.exe
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish EXE to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: launcher-latest
+          name: Scadicat — latest Windows installer
+          body: Automatically built Windows installer from the master branch.
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          files: dist/Scadicat-Setup.exe
