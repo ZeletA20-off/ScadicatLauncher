@@ -3,6 +3,8 @@ package com.scadicat.launcher;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.Dialog;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.io.InputStream;
 import javax.imageio.ImageIO;
 import java.util.prefs.Preferences;
@@ -25,6 +27,7 @@ public class Main extends JFrame {
                 : new File(System.getProperty("user.home"), "Scadicat");
     }
     private JTextField nickField;
+    private double uiScale = 1.0;
 
     private JProgressBar progressBar;
     private JPanel progressPanel;
@@ -61,6 +64,39 @@ public class Main extends JFrame {
 
         mainPanel.add(southWrapper, BorderLayout.SOUTH);
         setContentPane(mainPanel);
+        addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent e) {
+                applyUiScale();
+            }
+        });
+        applyUiScale();
+    }
+
+    private void applyUiScale() {
+        double next = Math.max(1.0, Math.min(1.8, Math.min(getWidth() / 1000.0, getHeight() / 600.0)));
+        if (Math.abs(next - uiScale) < 0.04) return;
+        uiScale = next;
+        scaleButtons(getContentPane());
+        revalidate();
+        repaint();
+    }
+
+    private void scaleButtons(Container parent) {
+        for (Component component : parent.getComponents()) {
+            if (component instanceof RoundButton button) {
+                String text = button.getText();
+                if (text == null || text.isEmpty()) {
+                    button.setPreferredSize(new Dimension((int)(60 * uiScale), (int)(60 * uiScale)));
+                } else if ("ИГРАТЬ".equals(text) || "...".equals(text)) {
+                    button.setPreferredSize(new Dimension((int)(100 * uiScale), (int)(40 * uiScale)));
+                    button.setFont(new Font("Comic Sans MS", Font.BOLD, Math.max(16, (int)(16 * uiScale))));
+                }
+            } else if (component instanceof VersionButton button) {
+                button.setPreferredSize(new Dimension((int)(180 * uiScale), (int)(42 * uiScale)));
+                button.setFont(new Font("Comic Sans MS", Font.BOLD, Math.max(14, (int)(14 * uiScale))));
+            }
+            if (component instanceof Container child) scaleButtons(child);
+        }
     }
 
     private void createProgressBar() {
@@ -131,6 +167,7 @@ public class Main extends JFrame {
 
     private void addVersionButton(JPanel parent, String text, boolean selected) {
         VersionButton btn = new VersionButton(text);
+        btn.setPreferredSize(new Dimension(180, 42));
         btn.setSelected(selected);
         versionGroup.add(btn);
         parent.add(btn);
