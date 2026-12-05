@@ -601,11 +601,25 @@ public class Starter {
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.directory(gameDir.toFile());
-        pb.inheritIO();
+        // Merge stderr into stdout so neither Minecraft stream can fill up and
+        // block the game process. Forward every line through System.out: LauncherLog
+        // captures this stream and writes it to C:\\scadicat\\logs\\launcher.log.
+        pb.redirectErrorStream(true);
         Process process = pb.start();
+
+        try (BufferedReader minecraftOutput = new BufferedReader(
+                new InputStreamReader(process.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = minecraftOutput.readLine()) != null) {
+                System.out.println("[Minecraft] " + line);
+            }
+        }
+
         int exitCode = process.waitFor();
+        System.out.println("Minecraft завершил работу. Код выхода: " + exitCode);
         if (exitCode != 0) {
-            System.err.println("Minecraft завершился с кодом " + exitCode);
+            System.err.println("Minecraft завершился с ошибкой. Код выхода: " + exitCode
+                    + ". Полный вывод сохранён в журнале Scadicat.");
         }
     }
 
