@@ -51,6 +51,7 @@ jobs:
             --main-class com.scadicat.launcher.Main `
             --dest dist `
             --win-menu `
+            --win-menu-group "Scadicat" `
             --win-shortcut `
             --win-dir-chooser `
             --install-dir "C:\\scadicat"
