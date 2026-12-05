@@ -9,7 +9,6 @@ AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName=C:\scadicat
 UsePreviousAppDir=yes
-UninstallPreviousVersions=yes
 DisableProgramGroupPage=yes
 DefaultGroupName=Scadicat
 OutputDir=dist
