@@ -19,7 +19,10 @@ public class Main extends JFrame {
     private RoundButton updateBtn;
     private final Preferences prefs = Preferences.userNodeForPackage(Main.class);
     private static File getGameDirectory() {
-        return new File("C:\\scadicat");
+        String os = System.getProperty("os.name", "").toLowerCase();
+        return os.contains("win")
+                ? new File("C:\\scadicat")
+                : new File(System.getProperty("user.home"), "Scadicat");
     }
     private JTextField nickField;
 
