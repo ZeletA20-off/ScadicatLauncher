@@ -15,9 +15,20 @@ import java.security.NoSuchAlgorithmException;
 import java.net.URI;
 
 public class Starter {
-    private static final String GAME_DIR = "C:\\scadicat";
+    private static final String GAME_DIR = defaultGameDirectory();
+
+    private static String defaultGameDirectory() {
+        String os = System.getProperty("os.name", "").toLowerCase();
+        if (os.contains("win")) return "C:\\scadicat";
+        return Paths.get(System.getProperty("user.home"), "Scadicat").toString();
+    }
     private static final Preferences PREFS = Preferences.userNodeForPackage(Starter.class);
-    private static String javaExecutable() { String custom=PREFS.get("javaPath", "").trim(); if(!custom.isEmpty() && Files.isRegularFile(Paths.get(custom))) return custom; return Paths.get(System.getProperty("java.home"), "bin", "java.exe").toString(); }
+    private static String javaExecutable() {
+        String custom = PREFS.get("javaPath", "").trim();
+        if (!custom.isEmpty() && Files.isRegularFile(Paths.get(custom))) return custom;
+        String executable = System.getProperty("os.name", "").toLowerCase().contains("win") ? "java.exe" : "java";
+        return Paths.get(System.getProperty("java.home"), "bin", executable).toString();
+    }
     private static final String MODPACK_REPO_OWNER = "ZeletA20-off";
     private static final String MODPACK_REPO_NAME = "NeoScadiForge";
     private static final String MODPACK_ASSET_NAME = "NeoScadi.zip";
