@@ -1,0 +1,98 @@
+name: Build macOS DMG
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "src/**"
+      - "pom.xml"
+      - ".github/workflows/build-macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build macOS (\${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: Intel
+            runner: macos-15-intel
+            artifact: Scadicat-macOS-Intel
+            output: Scadicat-macOS-Intel.dmg
+          - arch: Apple-Silicon
+            runner: macos-15
+            artifact: Scadicat-macOS-Apple-Silicon
+            output: Scadicat-macOS-Apple-Silicon.dmg
+    runs-on: \${{ matrix.runner }}
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Build application JAR
+        run: mvn -B -ntp clean package
+
+      - name: Create macOS DMG
+        run: |
+          mkdir -p dist
+          jpackage \
+            --type dmg \
+            --name Scadicat \
+            --app-version 1.0.0 \
+            --vendor "ZeletA20-off" \
+            --input target \
+            --main-jar launcher-1.0-SNAPSHOT.jar \
+            --main-class com.scadicat.launcher.Main \
+            --dest dist \
+            --mac-package-identifier com.scadicat.launcher \
+            --mac-package-name Scadicat
+
+          mv dist/Scadicat-1.0.0.dmg "dist/\${{ matrix.output }}"
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: \${{ matrix.artifact }}
+          path: dist/\${{ matrix.output }}
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish macOS installers
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Intel installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Scadicat-macOS-Intel
+          path: dist
+
+      - name: Download Apple Silicon installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Scadicat-macOS-Apple-Silicon
+          path: dist
+
+      - name: Publish macOS installers to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: launcher-macos-\${{ github.run_id }}-\${{ github.run_attempt }}
+          name: Scadicat — macOS build #\${{ github.run_number }}
+          body: macOS installers for Intel and Apple Silicon Macs.
+          prerelease: false
+          make_latest: false
+          files: |
+            dist/Scadicat-macOS-Intel.dmg
+            dist/Scadicat-macOS-Apple-Silicon.dmg
