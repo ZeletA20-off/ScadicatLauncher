@@ -89,7 +89,7 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const currentTag = `launcher-${context.runId}-${context.runAttempt}`;
+            const currentTag = `launcher-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
             const releases = await github.paginate(github.rest.repos.listReleases, {
               owner: context.repo.owner,
               repo: context.repo.repo,
