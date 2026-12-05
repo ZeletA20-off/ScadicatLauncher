@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows Installer (Inno Setup)
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
     paths:
       - "src/**"
       - "pom.xml"
+      - "installer.iss"
       - ".github/workflows/build-exe.yml"
   workflow_dispatch:
 
@@ -15,7 +16,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build Scadicat installer
+    name: Build Scadicat Inno Setup installer
     runs-on: windows-latest
     steps:
       - name: Checkout project
@@ -31,36 +32,37 @@ jobs:
       - name: Build application JAR
         run: mvn -B -ntp clean package
 
-      - name: Create Windows installer
+      - name: Create portable application image
         shell: pwsh
         run: |
           $jar = "target/launcher-1.0-SNAPSHOT.jar"
-          if (!(Test-Path $jar)) {
-            throw "Executable JAR not found: $jar"
-          }
-
+          if (!(Test-Path $jar)) { throw "Executable JAR not found: $jar" }
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-
           jpackage `
-            --type exe `
+            --type app-image `
             --name Scadicat `
             --app-version 1.0.0 `
             --vendor "ZeletA20-off" `
             --input target `
             --main-jar launcher-1.0-SNAPSHOT.jar `
             --main-class com.scadicat.launcher.Main `
-            --dest dist `
-            --win-menu `
-            --win-menu-group "Scadicat" `
-            --win-shortcut `
-            --win-dir-chooser `
-            --install-dir "C:\\scadicat"
+            --dest dist
+          if (!(Test-Path "dist/Scadicat/Scadicat.exe")) { throw "jpackage did not create dist/Scadicat/Scadicat.exe" }
 
-          $installer = Get-ChildItem "dist" -Filter "Scadicat-*.exe" | Select-Object -First 1
-          if (!$installer) {
-            throw "jpackage did not create an EXE installer."
-          }
-          Rename-Item -Path $installer.FullName -NewName "Scadicat-Setup.exe"
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          $iscc = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+
+      - name: Compile Inno Setup installer
+        shell: pwsh
+        run: |
+          $iscc = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
+          & $iscc "installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE" }
+          if (!(Test-Path "dist/Scadicat-Setup.exe")) { throw "Scadicat-Setup.exe was not created" }
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
@@ -74,8 +76,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: launcher-${{ github.run_id }}-${{ github.run_attempt }}
-          name: Scadicat — build #${{ github.run_number }}
-          body: Automatically built Windows installer from the master branch.
+          name: Scadicat — Inno Setup build #${{ github.run_number }}
+          body: Windows installer compiled with Inno Setup.
           prerelease: false
           make_latest: true
           files: dist/Scadicat-Setup.exe
