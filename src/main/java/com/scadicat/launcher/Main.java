@@ -2,6 +2,7 @@ package com.scadicat.launcher;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.Dialog;
 import java.io.InputStream;
 import javax.imageio.ImageIO;
 import java.util.prefs.Preferences;
@@ -18,10 +19,7 @@ public class Main extends JFrame {
     private RoundButton updateBtn;
     private final Preferences prefs = Preferences.userNodeForPackage(Main.class);
     private static File getGameDirectory() {
-        String localAppData = System.getenv("LOCALAPPDATA");
-        File base = (localAppData == null || localAppData.isBlank())
-                ? new File(System.getProperty("user.home"), "AppData\\Local") : new File(localAppData);
-        return new File(base, "Scadicat");
+        return new File("C:\\scadicat");
     }
     private JTextField nickField;
 
@@ -251,7 +249,7 @@ public class Main extends JFrame {
 
     private void showSettings() {
         JDialog dialog = new JDialog(this, "Настройки Scadicat", true);
-        dialog.setSize(560, 510);
+        dialog.setSize(600, 620);
         dialog.setLocationRelativeTo(this);
         dialog.setResizable(false);
 
@@ -296,6 +294,12 @@ public class Main extends JFrame {
         javaRow.add(javaField, BorderLayout.CENTER); javaRow.add(browse, BorderLayout.EAST);
         addSettingsRow(fields, "Путь к Java (пусто — Java лаунчера)", javaRow, card);
 
+        RoundButton logsButton = new RoundButton("ПОСМОТРЕТЬ ЛОГИ", 10, accentColor, accentColor);
+        logsButton.setPreferredSize(new Dimension(220, 40));
+        logsButton.setAlignmentX(Component.LEFT_ALIGNMENT);
+        logsButton.addActionListener(ev -> showLogsDialog(dialog));
+        addSettingsRow(fields, "Журнал запуска, загрузки модов и ошибок", logsButton, card);
+
         JLabel hint = new JLabel("Изменения сохраняются при нажатии СОХРАНИТЬ");
         hint.setForeground(new Color(190, 195, 215)); hint.setFont(new Font("Comic Sans MS", Font.PLAIN, 12));
         hint.setBorder(BorderFactory.createEmptyBorder(4, 5, 10, 5)); fields.add(hint);
@@ -324,6 +328,92 @@ public class Main extends JFrame {
         buttons.add(cancel); buttons.add(save); bottom.add(buttons, BorderLayout.SOUTH);
         root.add(bottom, BorderLayout.SOUTH);
         dialog.setContentPane(root); dialog.setVisible(true);
+    }
+
+    private void showLogsDialog(Window owner) {
+        JDialog logsDialog = new JDialog(owner, "Журнал Scadicat", Dialog.ModalityType.APPLICATION_MODAL);
+        logsDialog.setSize(900, 600);
+        logsDialog.setMinimumSize(new Dimension(700, 420));
+        logsDialog.setLocationRelativeTo(owner);
+
+        JPanel panel = new JPanel(new BorderLayout(10, 10));
+        panel.setBackground(new Color(18, 20, 34));
+        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+
+        JLabel fileLabel = new JLabel("Файл: " + LauncherLog.getLogFile());
+        fileLabel.setForeground(Color.WHITE);
+        fileLabel.setFont(new Font("Comic Sans MS", Font.PLAIN, 12));
+        panel.add(fileLabel, BorderLayout.NORTH);
+
+        JTextArea logArea = new JTextArea();
+        logArea.setEditable(false);
+        logArea.setLineWrap(false);
+        logArea.setWrapStyleWord(false);
+        logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        logArea.setForeground(new Color(225, 230, 245));
+        logArea.setBackground(new Color(10, 12, 20));
+        logArea.setCaretColor(Color.WHITE);
+        logArea.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+
+        JScrollPane scroll = new JScrollPane(logArea);
+        scroll.getViewport().setBackground(new Color(10, 12, 20));
+        panel.add(scroll, BorderLayout.CENTER);
+
+        RoundButton refresh = new RoundButton("ОБНОВИТЬ", 10, new Color(40, 45, 70), accentColor);
+        RoundButton openFile = new RoundButton("ОТКРЫТЬ ФАЙЛ", 10, new Color(40, 45, 70), accentColor);
+        RoundButton close = new RoundButton("ЗАКРЫТЬ", 10, accentColor, accentColor);
+
+        refresh.addActionListener(ev -> refreshLogViewer(logArea));
+        openFile.addActionListener(ev -> {
+            try {
+                File log = LauncherLog.getLogFile().toFile();
+                if (!log.exists()) throw new IOException("Файл журнала пока не создан.");
+                if (!Desktop.isDesktopSupported()) throw new IOException("Открытие файлов не поддерживается в этой системе.");
+                Desktop.getDesktop().open(log);
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(logsDialog, ex.getMessage(), "Не удалось открыть журнал",
+                        JOptionPane.ERROR_MESSAGE);
+            }
+        });
+        close.addActionListener(ev -> logsDialog.dispose());
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        actions.setOpaque(false);
+        actions.add(refresh);
+        actions.add(openFile);
+        actions.add(close);
+        panel.add(actions, BorderLayout.SOUTH);
+
+        refreshLogViewer(logArea);
+        javax.swing.Timer liveRefresh = new javax.swing.Timer(750, ev -> refreshLogViewer(logArea));
+        liveRefresh.start();
+        logsDialog.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosed(java.awt.event.WindowEvent ev) {
+                liveRefresh.stop();
+            }
+            @Override public void windowClosing(java.awt.event.WindowEvent ev) {
+                liveRefresh.stop();
+            }
+        });
+
+        logsDialog.setContentPane(panel);
+        logsDialog.setVisible(true);
+        liveRefresh.stop();
+    }
+
+    private void refreshLogViewer(JTextArea logArea) {
+        String latest = LauncherLog.readRecentText(1024 * 1024);
+        String current = logArea.getText();
+        if (latest.equals(current)) return;
+
+        int previousCaret = logArea.getCaretPosition();
+        boolean followTail = previousCaret >= Math.max(0, logArea.getDocument().getLength() - 3);
+        logArea.setText(latest);
+        if (followTail) {
+            logArea.setCaretPosition(logArea.getDocument().getLength());
+        } else {
+            logArea.setCaretPosition(Math.min(previousCaret, logArea.getDocument().getLength()));
+        }
     }
 
     private void addSettingsRow(JPanel parent, String labelText, JComponent control, Color cardColor) {
@@ -378,6 +468,8 @@ public class Main extends JFrame {
                     resetUI();
                 });
             } catch (Exception ex) {
+                System.err.println("Ошибка выполнения операции лаунчера: " + ex.getMessage());
+                ex.printStackTrace(System.err);
                 SwingUtilities.invokeLater(() -> {
                     JOptionPane.showMessageDialog(Main.this, "Ошибка: " + ex.getMessage(), "Ошибка", JOptionPane.ERROR_MESSAGE);
                     resetUI();
@@ -442,7 +534,23 @@ public class Main extends JFrame {
     }
 
     public static void main(String[] args) {
-        try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); } catch (Exception e) {}
-        SwingUtilities.invokeLater(() -> new Main().setVisible(true));
+        LauncherLog.initialize();
+        System.out.println("Инициализация интерфейса Scadicat...");
+        try {
+            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+        } catch (Exception ex) {
+            System.err.println("Не удалось установить системную тему: " + ex.getMessage());
+            ex.printStackTrace(System.err);
+        }
+        SwingUtilities.invokeLater(() -> {
+            try {
+                new Main().setVisible(true);
+                System.out.println("Окно Scadicat открыто.");
+            } catch (Throwable error) {
+                System.err.println("Не удалось создать окно Scadicat: " + error);
+                error.printStackTrace(System.err);
+                throw error;
+            }
+        });
     }
 }
