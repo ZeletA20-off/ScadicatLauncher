@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    name: Build macOS (\${{ matrix.arch }})
+    name: Build macOS (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
@@ -28,7 +28,7 @@ jobs:
             runner: macos-15
             artifact: Scadicat-macOS-Apple-Silicon
             output: Scadicat-macOS-Apple-Silicon.dmg
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
@@ -58,13 +58,13 @@ jobs:
             --mac-package-identifier com.scadicat.launcher \
             --mac-package-name Scadicat
 
-          mv dist/Scadicat-1.0.0.dmg "dist/\${{ matrix.output }}"
+          mv dist/Scadicat-1.0.0.dmg "dist/${{ matrix.output }}"
 
       - name: Upload DMG
         uses: actions/upload-artifact@v4
         with:
-          name: \${{ matrix.artifact }}
-          path: dist/\${{ matrix.output }}
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.output }}
           if-no-files-found: error
           retention-days: 30
 
@@ -88,8 +88,8 @@ jobs:
       - name: Publish macOS installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: launcher-macos-\${{ github.run_id }}-\${{ github.run_attempt }}
-          name: Scadicat — macOS build #\${{ github.run_number }}
+          tag_name: launcher-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Scadicat — macOS build #${{ github.run_number }}
           body: macOS installers for Intel and Apple Silicon Macs.
           prerelease: false
           make_latest: false
